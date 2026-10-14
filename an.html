@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quản lý danh sách - Lấy mật khẩu</title>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<style>
+body{font-family:sans-serif;background:#f0f2f5;display:flex;flex-direction:column;align-items:center;padding:20px}
+textarea,input,button{font-size:16px;width:90%;max-width:520px;margin-top:10px;padding:12px;border-radius:6px;border:1px solid #ccc;box-sizing:border-box}
+button{background:#007bff;color:white;border:none;cursor:pointer}
+button:hover{background:#0056b3}
+.input-container{display:flex;gap:10px;align-items:center;width:90%;max-width:520px}
+#manualCopyButton{max-width:60px}
+#copyButton{font-size:20px;padding:18px;width:95%;max-width:560px;background:#28a745}
+#copyButton:hover{background:#1c7c31}
+#deleteListButton{background:#dc3545}
+#deleteListButton:hover{background:#a71d2a}
+#clearLogsButton{background:#ffc107;color:black}
+#customToast{position:fixed;top:-100px;left:0;width:100%;background:#343a40;color:white;text-align:center;padding:16px;font-size:18px;font-weight:bold;transition:top .4s;z-index:10;box-sizing:border-box}
+#customToast.show{top:0}
+#customToast.success{background:#28a745}
+#customToast.error{background:#d93025}
+.note{max-width:560px;font-size:14px;color:#555;line-height:1.5}
+</style>
+</head>
+<body>
+<div id="customToast"></div>
+<h3>🔐 Quản lý danh sách — Lấy & Copy Mật khẩu</h3>
+<p class="note">Dán mỗi tài khoản một dòng theo dạng email|mã|user|mật_khẩu. Danh sách vẫn được lưu và đồng bộ trên Firebase. Khi lấy, công cụ copy phần bắt đầu từ “Zxcv” đến hết dòng rồi loại tài khoản đó khỏi danh sách.</p>
+<textarea id="emailListInput" placeholder="Dán danh sách tài khoản, mỗi tài khoản một dòng" rows="5"></textarea>
+<button id="addListButton">➕ Thêm tài khoản vào Firebase</button>
+<button id="deleteListButton">🗑️ Xóa toàn bộ danh sách Firebase</button>
+<div class="input-container">
+  <input type="text" id="emailOutput" placeholder="Mật khẩu sẽ xuất hiện ở đây" readonly>
+  <button id="manualCopyButton" title="Sao chép">📋</button>
+</div>
+<p id="count">📊 Số tài khoản còn lại: 0</p>
+<button id="copyButton">📋 Lấy & Copy Mật khẩu</button>
+<button id="clearLogsButton">🧹 Xóa log copy</button>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBvrDRCyz7F79ymZ3ux1AKwqEzLH8ADGKU",
+  authDomain: "an-email.firebaseapp.com",
+  databaseURL: "https://an-email-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "an-email",
+  storageBucket: "an-email.firebasestorage.app",
+  messagingSenderId: "285355144226",
+  appId: "1:285355144226:web:e7e3a1381bd1dcb666467b",
+  measurementId: "G-6896NPZWZW"
+};
+
+if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+// Giữ nguyên đường dẫn Firebase đang dùng để danh sách vẫn nằm trên Firebase.
+const emailRef = db.ref("email_manager_v2/emails");
+const logRef = db.ref("email_manager_v2/copyLogs");
+
+let accountList = [];
+let nextAccount = null;
+const deviceId = localStorage.deviceId ||
+  (localStorage.deviceId = "dev_" + Math.random().toString(36).slice(2));
+
+function toast(msg,type){
+  const t=document.getElementById("customToast");
+  t.textContent=msg;
+  t.className="show "+(type||"");
+  setTimeout(()=>t.className="",3000);
+}
+
+function parseLines(text){
+  return (text||"").split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+}
+
+function getPassword(line){
+  const i = String(line).indexOf("Zxcv");
+  return i >= 0 ? String(line).slice(i) : null;
+}
+
+emailRef.on("value", s=>{
+  accountList = Array.isArray(s.val()) ? s.val() : [];
+  document.getElementById("count").textContent =
+    "📊 Số tài khoản còn lại: " + accountList.length;
+  nextAccount = accountList[0] || null;
+}, err => toast("Lỗi đọc Firebase: " + err.message,"error"));
+
+document.getElementById("addListButton").onclick=()=>{
+  const arr=parseLines(document.getElementById("emailListInput").value);
+  if(!arr.length) return toast("Chưa có dòng tài khoản hợp lệ","error");
+  if(arr.some(line=>!line.includes("|") || !getPassword(line))){
+    return toast('Có dòng sai định dạng hoặc không chứa "Zxcv". Chưa thêm danh sách.',"error");
+  }
+  emailRef.transaction(current=>{
+    current=Array.isArray(current)?current:[];
+    arr.forEach(line=>{ if(!current.includes(line)) current.push(line); });
+    return current;
+  }, (error, committed)=>{
+    if(error) return toast("Không thể lưu Firebase: "+error.message,"error");
+    if(committed){
+      document.getElementById("emailListInput").value="";
+      toast("Đã thêm danh sách lên Firebase","success");
+    } else toast("Chưa cập nhật được danh sách","error");
+  });
+};
+
+document.getElementById("deleteListButton").onclick=()=>{
+  if(confirm("Xóa toàn bộ danh sách tài khoản trên Firebase?")) {
+    emailRef.set([]).then(()=>toast("Đã xóa danh sách Firebase","success"))
+      .catch(e=>toast("Lỗi: "+e.message,"error"));
+  }
+};
+
+document.getElementById("clearLogsButton").onclick=()=>{
+  if(confirm("Xóa log copy trên Firebase?")) {
+    logRef.set([]).then(()=>toast("Đã xóa log copy","success"))
+      .catch(e=>toast("Lỗi: "+e.message,"error"));
+  }
+};
+
+async function forceCopy(text){
+  if(navigator.clipboard && window.isSecureContext){
+    try{ await navigator.clipboard.writeText(text); return true; }catch{}
+  }
+  const input=document.getElementById("emailOutput");
+  input.value=text;
+  input.removeAttribute("readonly");
+  input.focus(); input.select();
+  let ok=false;
+  try{ok=document.execCommand("copy");}catch{}
+  input.setAttribute("readonly",true);
+  return ok;
+}
+
+document.getElementById("manualCopyButton").onclick=async()=>{
+  const value=document.getElementById("emailOutput").value;
+  if(!value) return;
+  const ok=await forceCopy(value);
+  if(ok){
+    logRef.push({deviceId, type:"password", value, time:Date.now()});
+    toast("Đã sao chép","success");
+  }else toast("Không copy được; hãy chọn và copy thủ công","error");
+};
+
+document.getElementById("copyButton").onclick=async()=>{
+  if(!nextAccount) return toast("Hết tài khoản trong danh sách Firebase","error");
+  const password=getPassword(nextAccount);
+  if(!password) return toast('Dòng đầu tiên không có "Zxcv"; hãy kiểm tra dữ liệu Firebase',"error");
+  const ok=await forceCopy(password);
+  if(!ok) return toast("Không thể copy; hãy copy thủ công","error");
+  document.getElementById("emailOutput").value=password;
+  logRef.push({deviceId, type:"password", value:password, time:Date.now()});
+  // Xóa đúng bản ghi vừa lấy khỏi danh sách dùng chung trên Firebase.
+  await emailRef.transaction(current=>{
+    if(!Array.isArray(current)) return current;
+    const index=current.indexOf(nextAccount);
+    if(index>=0) current.splice(index,1);
+    return current;
+  });
+  toast("Đã lấy & copy mật khẩu; danh sách Firebase đã cập nhật","success");
+};
+</script>
+</body>
+</html>
